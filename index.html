@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>関西スタンプラリー（試作版）</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        body { margin: 0; padding: 0; font-family: sans-serif; }
+        /* 地図の高さを70%にして、下にスタンプ帳が見えるようにします */
+        #map { height: 70vh; width: 100vw; }
+        
+        #info {
+            position: absolute; top: 10px; left: 50%;
+            transform: translateX(-50%);
+            z-index: 1000; background: white;
+            padding: 10px; border-radius: 8px; font-weight: bold;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+
+        #stamp-book {
+            height: 30vh; /* 残り30%をスタンプ帳に */
+            overflow-y: auto; /* たくさん増えてもスクロール可能に */
+            padding: 20px;
+            background: #f8f9fa;
+        }
+
+        .stamp-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+            gap: 15px;
+        }
+
+        .stamp-card {
+            background: white;
+            border-radius: 10px;
+            padding: 10px;
+            text-align: center;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            filter: grayscale(100%);
+            opacity: 0.5;
+            transition: 0.3s;
+        }
+
+        .stamp-card.collected {
+            filter: grayscale(0%);
+            opacity: 1;
+            border: 2px solid #ffcc00;
+            background: #fff9e6;
+        }
+
+        .stamp-icon { font-size: 24px; }
+        .stamp-name { font-size: 10px; margin-top: 5px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="info">現在地を取得中...</div>
+    <div id="map"></div>
+    <div id="stamp-book">
+        <h2 style="text-align: center; margin: 0 0 15px 0; font-size: 18px;">スタンプ帳</h2>
+        <div id="stamp-list" class="stamp-grid"></div>
+    </div>
+
+    <script>
+    // 1. 地図の初期化
+    const map = L.map('map').setView([34.6937, 135.5023], 10);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap'
+    }).addTo(map);
+
+    let userMarker = L.circleMarker([0, 0], { color: 'blue', radius: 10 }).addTo(map);
+
+    // 2. スポットデータ（「にゃにゃ」追加されてますね！笑）
+    const spots = [
+        { name: "道頓堀", lat: 34.6690, lng: 135.5013, pt: 10 },
+        { name: "大阪城 天守閣", lat: 34.6873, lng: 135.5262, pt: 20 },
+        { name: "清水寺", lat: 34.9948, lng: 135.7838, pt: 20 },
+        { name: "伏見稲荷大社", lat: 34.9671, lng: 135.7727, pt: 10 },
+        { name: "姫路城", lat: 34.8394, lng: 134.6939, pt: 30 },
+        { name: "神戸ポートタワー", lat: 34.6826, lng: 135.1867, pt: 10 },
+        { name: "東大寺", lat: 34.6889, lng: 135.8398, pt: 20 },
+        { name: "彦根城", lat: 35.2764, lng: 136.2518, pt: 20 },
+        { name: "白鬚神社", lat: 35.2818, lng: 136.0079, pt: 30 },
+        { name: "那智の滝", lat: 33.6751, lng: 135.8877, pt: 50 },
+        { name: "にゃにゃ", lat: 34.7194, lng: 135.2445, pt: 50 }
+    ];
+
+    spots.forEach(spot => {
+        L.marker([spot.lat, spot.lng]).addTo(map).bindPopup(spot.name);
+    });
+
+    // 3. 距離計算関数
+    function getDistance(lat1, lng1, lat2, lng2) {
+        const R = 6371000; 
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLng = (lng2 - lng1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    // 4. データ読み込み
+    let checkedInSpots = JSON.parse(localStorage.getItem('myStamps')) || [];
+
+    // スタンプ帳を表示する関数
+    function updateStampBook() {
+        const listElement = document.getElementById('stamp-list');
+        listElement.innerHTML = ''; 
+        spots.forEach(spot => {
+            const isCollected = checkedInSpots.includes(spot.name);
+            const card = document.createElement('div');
+            card.className = `stamp-card ${isCollected ? 'collected' : ''}`;
+            card.innerHTML = `
+                <div class="stamp-icon">${isCollected ? '📍' : '❓'}</div>
+                <div class="stamp-name">${spot.name}</div>
+            `;
+            listElement.appendChild(card);
+        });
+    }
+
+    // 初期表示
+    updateStampBook();
+
+    // 5. GPS監視
+    if ("geolocation" in navigator) {
+        navigator.geolocation.watchPosition((position) => {
+            const userLat = position.coords.latitude;
+            const userLng = position.coords.longitude;
+            userMarker.setLatLng([userLat, userLng]);
+
+            spots.forEach(spot => {
+                const distance = getDistance(userLat, userLng, spot.lat, spot.lng);
+                if (distance < 50 && !checkedInSpots.includes(spot.name)) {
+                    checkedInSpots.push(spot.name);
+                    localStorage.setItem('myStamps', JSON.stringify(checkedInSpots));
+                    alert(`🎉 ${spot.name} にチェックイン！`);
+                    updateStampBook(); // 成功したらスタンプ帳を更新！
+                }
+            });
+        }, (err) => {
+            console.error("GPSエラー:", err);
+        }, { enableHighAccuracy: true });
+    }
+    </script>
+</body>
+</html>
